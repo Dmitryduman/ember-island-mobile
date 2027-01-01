@@ -119,7 +119,7 @@ function startWave(auto=false){
  let x=p.x+Math.cos(a)*dist,y=p.y+Math.sin(a)*dist;
  if(!island(x,y)){a=center+(i-1.5)*.3;x=p.x+Math.cos(a)*dist;y=p.y+Math.sin(a)*dist}
  let boss=i===3;
- foes.push({x,y,boss,h:boss?240:70,slow:0,hit:0,delay:boss?12:i*5,attack:8})}
+ foes.push({x,y,boss,kind:i,phase:i*2,h:boss?240:70,slow:0,hit:0,delay:boss?12:i*5,attack:8})}
  kit.wave={foes,wait:30};target=null;combatUI();save()
 }
 $('raid').onclick=startWave;
@@ -171,13 +171,89 @@ function fightTick(){
    speed=z.slow?1:3.9
  }
  if(d>24){z.x+=Math.cos(a)*speed;z.y+=Math.sin(a)*speed}
- else if(!z.attack){hp=Math.max(0,hp-55);z.attack=14;redHit=3;tone(94,.15)}
+ else if(!z.attack){hp=Math.max(0,hp-55);z.attack=14;z.swipe=5;redHit=3;tone(94,.15)}
+ }
+}
+// Simulation runs at 10 Hz. Interpolate only the display coordinates.
+let drowned=null;
+const fallen=[];
+function drawFoe(z,now,death=-1){
+ const q=Math.min(1,Math.max(0,acc*10)),boss=z.boss;
+ const x=z.x+((z.oldX??z.x)-z.x)*(1-q), y=z.y+((z.oldY??z.y)-z.y)*(1-q);
+ if(x<cam.x-65||x>cam.x+W+65||y<cam.y-22||y>cam.y+H+102)return;
+ const side=(z.wind||z.rest?z.tx:p.x)>=x?1:-1;
+ const kind=boss?3:(z.kind??0)%3;
+ const clock=(t+q)*100;
+ let row=kind*4,col=Math.floor((z.phase??0)+q*(z.rate||0))%10;
+ if(death>=0){row+=boss?5:3;col=Math.min(9,Math.floor(death*13))}
+ else if(boss&&z.wind){
+  const progress=(11-z.wind+q)/11;
+  if(progress<.83){row=13;col=Math.min(9,Math.floor(progress*14))}
+  else{row=14;col=Math.min(2,Math.floor((progress-.83)*17.65))}
+ }else if(boss&&z.rest){
+  const since=14-z.rest+q;
+  if(since<3.5){row=14;col=3+Math.floor(since*2)}
+  else{row=15;col=Math.floor(since*1.6)%10}
+ }else if(z.hit){row+=boss?4:2;col=Math.min(9,Math.floor((2-z.hit+q)*5))}
+ else if(!boss&&z.swipe>0){row++;col=Math.floor((5-z.swipe+q)*2)}
+ else if(!z.rate){col=Math.floor(clock/340+kind*3)%2+2}
+ const size=boss?112:91,bar=boss?23:14,top=boss?-84:-56;
+ ctx.save();ctx.translate(x,y);ctx.scale(side,1);
+ if(death>=0)ctx.globalAlpha=Math.min(1,(1-death)*3);
+ ellipse(1,5,bar,5,'#100e20a8');
+ ctx.drawImage(drowned,col*96,row*96,96,96,-size/2,-size*133/168,size,size);
+ if(death>=0){ctx.restore();return}
+ if(z.slow){
+  for(let i=-1;i<=1;i++){
+   const h=7+4*Math.sin(clock*.007+i*2);
+   polygon(ctx,[[i*10-4,5],[i*10-2,-h],[i*10+4,3]],'#68dff5a6','#cdffff')
+  }
+ }
+ if(z.hit){
+  const r=6+(2-z.hit+q)*5;
+  for(let i=0;i<5;i++){
+   const a=i*1.256+q*.2,dx=Math.cos(a),dy=Math.sin(a);
+   line(dx*r,dy*r-24,dx*(r+6),dy*(r+6)-24,'#fff6b0',2)
+  }
+ }
+ if(boss&&z.rest){
+  for(let i=0;i<3;i++){
+   const angle=i*2.094+clock*.009,u=Math.sin(angle)*19,v=-65+Math.cos(angle)*4;
+   polygon(ctx,[[u-5,v],[u-1,v-1],[u,v-5],[u+2,v-1],[u+5,v],[u+1,v+2],[u,v+5],[u-1,v+1]],'#fff494','#8d5122')
+  }
+ }
+ z.barX=x;z.barY=y+top;
+ ctx.restore()
+}
+function foeBars(){
+ const foes=kit.wave.foes;
+ for(let i=0;i<foes.length;i++){
+  const z=foes[i],bar=z.boss?23:14,x=z.barX;
+  if(!Number.isFinite(x))continue;
+  let y=z.barY;
+  for(let pass=0;pass<i;pass++){
+   for(let j=0;j<i;j++){
+    const prev=foes[j];
+    if(Math.abs(x-prev.barX)<bar+(prev.boss?23:14)+4&&Math.abs(y-prev.labelY)<8)y=prev.labelY-8
+   }
+  }
+  z.labelY=y;
+  line(x-bar,y,x+bar,y,'#1b1322',5);
+  line(x-bar,y,x-bar+2*bar*Math.max(0,z.h)/(z.boss?240:70),y,z.slow?'#79faff':z.boss?'#ffb02f':'#fc7463',3)
+ }
+}
+function drawFalls(now){
+ for(let i=fallen.length-1;i>=0;i--){
+  const z=fallen[i],u=(t+acc*10-z.fellAt)/(z.boss?8:5);
+  if(u>=1)fallen.splice(i,1);
+  else drawFoe(z,now,Math.max(0,u))
  }
 }
 function combatArt(now){
  if(!kit?.wave)return;
  for(let z of kit.wave.foes){
- let x=z.x,y=z.y,side=p.x>x?1:-1,b=Math.sin(now*.009+x)*3;
+ let x=z.x,y=z.y;
+ if(!drowned){let side=p.x>x?1:-1,b=Math.sin(now*.009+x)*3;
  ctx.save();ctx.translate(x,y);ctx.scale(side,1);
  if(z.boss){ctx.scale(1.65,1.65);if(z.rest)ctx.scale(1,.74);else if(z.wind)ctx.rotate(-.16)}
  ellipse(0,4,14,5,'#15231d88');
@@ -197,6 +273,7 @@ function combatArt(now){
   if(z.rest)for(let i=0;i<3;i++)ellipse(Math.sin(i*2+now*.009)*12,-48+Math.cos(i*2+now*.009)*2,1.8,1.8,'#fff686')
  }
  line(-12,-42,12,-42,'#321f24',4);line(-12,-42,-12+24*z.h/(z.boss?240:70),-42,z.slow?'#96edff':'#fc9277',3);ctx.restore();
+ }
  let sx=x-cam.x,sy=y-cam.y;if(sx<10||sx>W-10||sy<45||sy>H-25){let a=Math.atan2(y-p.y,x-p.x);ctx.save();ctx.translate(p.x+Math.cos(a)*85,p.y+Math.sin(a)*85);ctx.rotate(a);polygon(ctx,[[8,0],[-5,5],[-5,-5]],'#ffe0a2');ctx.restore()}
  }
  if(swing){ctx.save();ctx.translate(p.x,p.y-10);ctx.rotate(swing.a);ctx.strokeStyle='#ffecb4cc';ctx.lineWidth=4;ctx.beginPath();ctx.arc(0,0,45,-1.25,1.25);ctx.stroke();ctx.rotate(Math.min(1,(now-swing.at)/320)*2.1-1);line(0,0,14,0,'#bc8952',5);if(kit.owned[4]){line(14,-6,14,6,'#ecc66e',4);line(15,0,44,0,'#eff6db',5)}ctx.restore()}
@@ -305,7 +382,7 @@ function timber(r){let x=r.x,y=r.y;line(x-26,y+5,x+26,y+5,'#23312766',17);line(x
 function save(){try{if(active)localStorage.setItem('ember-v3-save',JSON.stringify({cycle:DAY,kit,t,hp,hunger,wood,berries,rawFish,cookedFish,totalFish,p,fire,boat,aboard,resources,seed}))}catch{}}
 function saved(){try{let s=JSON.parse(localStorage.getItem('ember-v3-save'));if(s&&!s.cycle){let v=s.t%900,shift=Math.floor(s.t/900)*DAY+Math.floor(v<750?v*2:1500+(v-750)*80/150)-s.t;s.t+=shift;for(let r of s.resources)if(r.renew)r.renew+=shift;s.cycle=DAY}return s&&s.hp>0&&s.t<DAY*DAYS&&Array.isArray(s.resources)?s:null}catch{return null}}
 function resetSave(){try{localStorage.removeItem('ember-v3-save')}catch{}}
-function restart(continueGame=false){gesture=null;lastStep=0;heading=0;look=1;let s=continueGame?saved():null;if(s){({t,hp,hunger,wood,berries,rawFish,cookedFish,totalFish,p,fire,boat,aboard,resources,seed}=s)}else{p={...START};boat={...BOAT_START,angle:0};aboard=false;t=0;hp=hunger=1000;wood=berries=rawFish=cookedFish=totalFish=0;fire=null;gen();resetSave()}resetAim();landing=null;initKit(s);fish=null;holding=false;target=null;particles=[];acc=0;active=true;$('overlay').hidden=true;$('fishing').hidden=true;audioStart();message('Для топора нужны 2 ветки и 1 камень');save()}
+function restart(continueGame=false){fallen.length=0;gesture=null;lastStep=0;heading=0;look=1;let s=continueGame?saved():null;if(s){({t,hp,hunger,wood,berries,rawFish,cookedFish,totalFish,p,fire,boat,aboard,resources,seed}=s)}else{p={...START};boat={...BOAT_START,angle:0};aboard=false;t=0;hp=hunger=1000;wood=berries=rawFish=cookedFish=totalFish=0;fire=null;gen();resetSave()}resetAim();landing=null;initKit(s);fish=null;holding=false;target=null;particles=[];acc=0;active=true;$('overlay').hidden=true;$('fishing').hidden=true;audioStart();message('Для топора нужны 2 ветки и 1 камень');save()}
 // Positions are static. A new world, a restored save or a new drop changes the index.
 let indexed=null, count=-1, cells=new Map(), depth=[], visible=[], bounds='';
 function indexWorld(){
@@ -486,7 +563,20 @@ if(day%2===0&&!aboard&&!kit.wave){
  if(t%DAY===1400)message('На закате приготовься к нападению!');
  if(night&&!fish&&!job&&!landing&&kit.lastRaid!==day){kit.lastRaid=day;startWave(true)}
 }
-if(kit.wave)fightTick();if(hp===0)end(false);else if(t>=DAY*DAYS)end(true)}
+if(kit.wave){
+ const pack=kit.wave.foes;
+ for(let i=0;i<pack.length;i++){
+  const z=pack[i];z.kind??=i;z.oldX=z.x;z.oldY=z.y;
+  if(z.swipe)z.swipe--;
+ }
+ fightTick();
+ for(const z of pack){
+  const delta=Math.hypot(z.x-z.oldX,z.y-z.oldY);
+  z.phase=((z.phase??0)+(z.rate||0))%10;
+  z.rate=Math.min(1.7,delta/(z.boss?5.8:3.8));
+  if(z.h<=0&&drowned){z.fellAt=t;fallen.push(z)}
+ }
+}if(hp===0)end(false);else if(t>=DAY*DAYS)end(true)}
 function move(dt){rowing=false;if(fish)return;let x=joy.x+(keys.d||keys.ArrowRight?1:0)-(keys.a||keys.ArrowLeft?1:0),y=joy.y+(keys.s||keys.ArrowDown?1:0)-(keys.w||keys.ArrowUp?1:0);if(x||y)target=null;else if(target){x=target.x-p.x;y=target.y-p.y;if(Math.hypot(x,y)<6){target=null;x=y=0}}let l=Math.hypot(x,y);if(!l)return;let speed=aboard?103:143,sx=x/l*speed*dt,sy=y/l*speed*dt,offset=aboard?PAD:0,nx=core.move_axis(Math.round((p.x+offset)*100),Math.round(sx*100),(WORLD+offset*2)*100)/100-offset,ny=core.move_axis(Math.round((p.y+offset)*100),Math.round(sy*100),(HEIGHT+offset*2)*100)/100-offset,allowed=(a,b)=>aboard?!island(a,b):island(a,b),oldX=p.x,oldY=p.y;if(allowed(nx,ny)){p.x=nx;p.y=ny}else if(allowed(nx,p.y))p.x=nx;else if(allowed(p.x,ny))p.y=ny;if(aboard){boat.x=p.x;boat.y=p.y;let a=Math.atan2(y,x)+Math.PI/2,delta=Math.atan2(Math.sin(a-boat.angle),Math.cos(a-boat.angle));boat.angle+=delta*Math.min(1,dt*7);rowing=Math.abs(oldX-p.x)+Math.abs(oldY-p.y)>.02}}
 function ellipse(x,y,rx,ry,c){ctx.fillStyle=c;ctx.beginPath();ctx.ellipse(x,y,rx,ry,0,0,Math.PI*2);ctx.fill()}function line(x,y,a,b,c,w){ctx.strokeStyle=c;ctx.lineWidth=w;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(a,b);ctx.stroke()}
 
@@ -506,7 +596,8 @@ async function loadPlate(name,w,h){
  return img;
 }
 async function artReady(){
- const [land,trees,hero,grips]=await Promise.allSettled([loadPlate('cay',WORLD,HEIGHT),loadPlate('palms',720,615),loadPlate('hero',1080,1400),fetch('grips.json').then(r=>r.json())]);
+ const [land,trees,hero,grips,enemies]=await Promise.allSettled([loadPlate('cay',WORLD,HEIGHT),loadPlate('palms',720,615),loadPlate('hero',1080,1400),fetch('grips.json').then(r=>r.json()),loadPlate('drowned',960,1728)]);
+ drowned=enemies.value;
  if(grips.value?.length===336&&hero.value){heroAtlas=hero.value;heroGrips=grips.value}
  palms=trees.value;
  terrain=land.value;
@@ -732,15 +823,20 @@ for(let y=Math.floor((cam.y-ey)/280)*280;y<cam.y+h+ey*1.2;y+=280)for(let x=Math.
   if(width>0&&height>0)ctx.drawImage(terrain,x,y,width,height,x,y,width,height);
  }
  for(let h of kit?.holes||[]){ellipse(h.x+9,h.y+6,13,6,'#a88352');ellipse(h.x+9,h.y+5,10,5,'#493928')}let nearby=active?closest():null;if(low&&nearby){ctx.strokeStyle="#ffe19c";ctx.lineWidth=1.5;ctx.beginPath();ctx.ellipse(nearby.x,nearby.y+4,21,9,0,0,6.283);ctx.stroke()}const scene=low?(job?.r?[job.r]:[]):inView(cam.x-ex,cam.y-ey,w+2*ex,h+2.2*ey);
-let all=[];if(kit?.hut)all.push({y:kit.hut.y,draw:()=>hutArt(kit.hut)});if(fire)all.push({y:fire.y,draw:()=>fireDraw(now)});all.push({y:boat.y,draw:()=>boatArt(now)});if(!aboard)all.push({y:p.y,draw:()=>player(now)});all.sort((a,b)=>a.y-b.y);
+let all=[];
+if(drowned){
+ if(fallen.length)drawFalls(now);
+ if(kit?.wave)for(const z of kit.wave.foes)all.push({y:HEIGHT+300+z.y,draw:()=>drawFoe(z,now)})
+}
+if(kit?.hut)all.push({y:kit.hut.y,draw:()=>hutArt(kit.hut)});if(fire)all.push({y:fire.y,draw:()=>fireDraw(now)});all.push({y:boat.y,draw:()=>boatArt(now)});if(!aboard)all.push({y:p.y+(drowned&&kit?.wave?HEIGHT+300:0),draw:()=>player(now)});all.sort((a,b)=>a.y-b.y);
 let cursor=0;
 for(const r of scene){
  if(r.used)continue;
  while(cursor<all.length&&all[cursor].y<r.y)all[cursor++].draw();
  if(r===nearby){ellipse(r.x,r.y+4,24,10,'#f0df9e22');ctx.strokeStyle='#f8e1a3b8';ctx.lineWidth=1.5;ctx.beginPath();ctx.ellipse(r.x,r.y+4,24,10,0,0,Math.PI*2);ctx.stroke()}drawResource(r)
 }
-while(cursor<all.length)all[cursor++].draw();workArt();combatArt(now);if(plan)hutArt(plan,true);fishingArt(now);for(let q of particles)if(q.chip)line(q.x,q.y,q.x+3,q.y-2,"#f4cb85",2);else ellipse(q.x,q.y,2,2,`rgba(248,225,164,${Math.max(0,q.life)})`);ctx.restore();
- let phase=t%DAY,dark=phase>=1500?.72:phase>1400?(phase-1400)/100*.72:phase<60?(60-phase)/60*.23:0;let sunset=phase>1350&&phase<1500?Math.sin((phase-1350)/150*Math.PI)*.19:0;if(sunset){ctx.fillStyle=`rgba(221,122,68,${sunset})`;ctx.fillRect(0,0,w,h)}if(dark){ctx.fillStyle=`rgba(9,24,52,${dark})`;ctx.fillRect(0,0,w,h);if(fire&&fire.life>0){let fx=fire.x-cam.x,fy=fire.y-cam.y;let g=ctx.createRadialGradient(fx,fy,1,fx,fy,142+Math.sin(now*.008)*8);g.addColorStop(0,'#ffcf85b8');g.addColorStop(.24,'#f7a94b73');g.addColorStop(.55,'#c475343b');g.addColorStop(1,'#ffb35a00');ctx.globalCompositeOperation='screen';ctx.fillStyle=g;ctx.fillRect(0,0,w,h);ctx.globalCompositeOperation='source-over';ctx.save();ctx.translate(-cam.x,-cam.y);fireDraw(now);ctx.restore()}}
+while(cursor<all.length)all[cursor++].draw();workArt();combatArt(now);if(drowned&&kit?.wave)foeBars();if(plan)hutArt(plan,true);fishingArt(now);for(let q of particles)if(q.chip)line(q.x,q.y,q.x+3,q.y-2,"#f4cb85",2);else ellipse(q.x,q.y,2,2,`rgba(248,225,164,${Math.max(0,q.life)})`);ctx.restore();
+ let phase=t%DAY,dark=phase>=1500?.72:phase>1400?(phase-1400)/100*.72:phase<60?(60-phase)/60*.23:0;let sunset=phase>1350&&phase<1500?Math.sin((phase-1350)/150*Math.PI)*.19:0;if(sunset){ctx.fillStyle=`rgba(221,122,68,${sunset})`;ctx.fillRect(0,0,w,h)}if(kit?.wave)dark=Math.min(dark,.39);if(dark){ctx.fillStyle=`rgba(9,24,52,${dark})`;ctx.fillRect(0,0,w,h);if(fire&&fire.life>0){let fx=fire.x-cam.x,fy=fire.y-cam.y;let g=ctx.createRadialGradient(fx,fy,1,fx,fy,142+Math.sin(now*.008)*8);g.addColorStop(0,'#ffcf85b8');g.addColorStop(.24,'#f7a94b73');g.addColorStop(.55,'#c475343b');g.addColorStop(1,'#ffb35a00');ctx.globalCompositeOperation='screen';ctx.fillStyle=g;ctx.fillRect(0,0,w,h);ctx.globalCompositeOperation='source-over';ctx.save();ctx.translate(-cam.x,-cam.y);fireDraw(now);ctx.restore()}}
  // Drifting airborne motes by day and tiny fireflies after sunset.
  for(let i=0;i<(low?6:24);i++){let qx=((i*193.71+now*.009)% (w+40))-20,qy=((i*89.17+Math.sin(now*.001+i)*19)%(h+40))+8;let a=(Math.sin(now*.002+i*1.73)+1)/2;ellipse(qx,qy,dark?1.5:1,dark?1.5:1,dark?`rgba(236,211,119,${a*.75})`:`rgba(248,238,183,${a*.23})`)}
  // soft lens vignette and daylight polish, independent of resolution.
@@ -748,8 +844,8 @@ while(cursor<all.length)all[cursor++].draw();workArt();combatArt(now);if(plan)hu
  combatGuide();if(kit?.wave)for(let z of kit.wave.foes)if(z.wind||z.rest>10){
  let x=z.tx-cam.x,y=z.ty-cam.y;
  ctx.save();ctx.translate(x,y);
- if(z.wind){ellipse(0,0,62,62,'#ff331e44');ctx.strokeStyle='#ff7961';ctx.lineWidth=2;ctx.beginPath();ctx.arc(0,0,62,0,Math.PI*2);ctx.stroke()}
- ctx.strokeStyle=z.wind?'#ffe9a8':'#ffb051';ctx.lineWidth=4;ctx.beginPath();ctx.arc(0,0,z.wind?62*(12-z.wind)/11:62+6*(14-z.rest),0,Math.PI*2);ctx.stroke();ctx.restore()
+ if(z.wind){ellipse(0,0,62,62,'#ff331e33');ctx.strokeStyle='#ff7961';ctx.lineWidth=2;ctx.beginPath();ctx.arc(0,0,62,0,Math.PI*2);ctx.stroke()}
+ ctx.strokeStyle=z.wind?'#ffe9a8':'#ffb051';ctx.lineWidth=4;ctx.beginPath();ctx.arc(0,0,z.wind?62*Math.min(1,(11-z.wind+acc*10)/11):62+6*(14-z.rest+acc*10),0,Math.PI*2);ctx.stroke();ctx.restore()
 }
 if(fish){if(fish.castAge>=5&&(fish.stage==='wait'||fish.stage==='bite'))closeFloat(now);}else if(landing)landingArt();else{boatIndicator();if(aboard)tunaGuide()}
 }

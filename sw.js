@@ -1,5 +1,5 @@
-const version='ember-infinix-3';
-const files=['./','./index.html','./island.js','./game.wasm','./hero.webp','./grips.json','./cay.webp','./palms.webp','./shore.mp3','./icon192.png','./icon512.png','./manifest.webmanifest'];
+const version='ember-infinix-4';
+const files=['./','./index.html','./island.js','./game.wasm','./drowned.webp','./hero.webp','./grips.json','./cay.webp','./palms.webp','./shore.mp3','./icon192.png','./icon512.png','./manifest.webmanifest'];
 self.addEventListener('install',event=>event.waitUntil((async()=>{
  const cache=await caches.open(version);
  await cache.addAll(files.map(path=>new Request(path,{cache:'reload'})));
